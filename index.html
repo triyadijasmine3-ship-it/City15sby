@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>City15 — Everything closer to you</title>
+<meta name="description" content="Geoportal aksesibilitas fasilitas sehari-hari Kota Surabaya: peta, analisis radius, profil kecamatan, dan katalog data (OpenStreetMap).">
+<link rel="icon" href="assets/favicon.png">
+<link rel="stylesheet" href="static/vendor/leaflet.css">
+<style>
+:root{--g:#205B47;--bg:#F6F8F4;--bg2:#E3EBDD;--tx:#1B2A22;--mut:#5b6b62}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx)}
+header{background:var(--g);color:#fff;display:flex;align-items:center;gap:16px;padding:8px 16px;flex-wrap:wrap}
+header img{height:34px}header b{font-size:18px}nav{display:flex;gap:4px;margin-left:auto;flex-wrap:wrap}
+nav a{color:#fff;text-decoration:none;padding:6px 12px;border-radius:6px}nav a.on,nav a:hover{background:rgba(255,255,255,.2)}
+main{padding:12px 16px;max-width:1200px;margin:auto}.v{display:none}.v.on{display:block}
+.row{display:grid;grid-template-columns:300px 1fr;gap:12px}@media(max-width:800px){.row{grid-template-columns:1fr}}
+.box{background:#fff;border:1px solid var(--bg2);border-radius:10px;padding:12px}.box h3{margin:0 0 8px;font-size:15px}
+#map{height:560px;border-radius:10px;border:1px solid var(--bg2)}
+label{display:flex;align-items:center;gap:6px;margin:3px 0}input[type=text],select{width:100%;padding:6px;border:1px solid #bcc9c0;border-radius:6px}
+.dot{width:11px;height:11px;border-radius:50%;display:inline-block}
+.skor{font-size:34px;font-weight:700;color:var(--g)}.bar{background:var(--bg2);border-radius:4px;height:8px;margin:2px 0 6px}.bar i{display:block;height:8px;border-radius:4px}
+table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:4px 6px;border-bottom:1px solid var(--bg2);text-align:left}th{cursor:pointer;background:var(--bg2)}td.n{text-align:right}
+.scroll{overflow:auto;max-height:640px}button,.btn{background:var(--g);color:#fff;border:0;border-radius:6px;padding:6px 12px;cursor:pointer;text-decoration:none;display:inline-block;font:inherit}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}small,.mut{color:var(--mut)}
+footer{padding:14px 16px;text-align:center;color:var(--mut);font-size:13px}.note{background:#fff8e1;border:1px solid #f0d98a;border-radius:8px;padding:8px 12px;margin:8px 0}
+</style>
+</head>
+<body>
+<header>
+  <img src="assets/logo_city15_gelap.svg" alt="City15"><b>City15</b><small style="color:#cfe3d8">Everything closer to you · Kota Surabaya</small>
+  <nav><a href="#peta">Peta &amp; Analisis</a><a href="#profil">Profil Kecamatan</a><a href="#data">Data &amp; Layanan</a></nav>
+</header>
+<main>
+<noscript>Situs ini memerlukan JavaScript.</noscript>
+<section id="peta" class="v on">
+  <div class="row">
+    <div>
+      <div class="box"><h3>Kategori fasilitas</h3><div id="cats"></div>
+        <h3 style="margin-top:10px">Cari nama</h3><input type="text" id="q" placeholder="mis. masjid, ITS, kopi">
+        <small id="cnt" class="mut"></small></div>
+      <div class="box" style="margin-top:12px"><h3>Analisis City15</h3>
+        <label>Radius <select id="rad"><option>500</option><option selected>1000</option><option>1500</option><option>2000</option></select> m</label>
+        <small class="mut">Klik peta untuk memilih titik di Surabaya.</small><div id="res" style="margin-top:8px"></div></div>
+    </div>
+    <div id="map" role="application" aria-label="Peta fasilitas Surabaya"></div>
+  </div>
+</section>
+<section id="profil" class="v"><div class="box"><h3>Jumlah fasilitas per kecamatan</h3>
+  <small class="mut">Klik judul kolom untuk mengurutkan. Warna lebih pekat = jumlah lebih banyak.</small><div class="scroll" id="tprof"></div></div></section>
+<section id="data" class="v">
+  <div class="note"><b>Layanan OGC (WMS/WFS):</b> GitHub Pages hanya menyajikan berkas statis, jadi endpoint WMS/WFS <b>tidak tersedia</b> di situs ini. Layanan itu dijalankan dari GeoServer (lihat README bagian 6). Data di bawah dapat diunduh langsung.</div>
+  <div class="grid" id="meta"></div>
+  <div class="box" style="margin-top:12px"><h3>Unduh</h3><div id="dl"></div></div>
+</section>
+</main>
+<footer>Data © OpenStreetMap contributors (ODbL 1.0) · Jarak lurus, bukan waktu tempuh · OSM dapat tidak lengkap · Tugas Besar IIG, Teknik Geomatika ITS</footer>
+<script src="static/vendor/leaflet.js"></script>
+<script src="static/js/core.js"></script>
+<script>
+(function () {
+  "use strict";
+  var C = City15, COL = ["#e67e22", "#d4a017", "#d9486a", "#3b6fb6", "#2e8b57", "#8e5bb5"];
+  var LBL = ["Kuliner", "Belanja", "Kesehatan", "Pendidikan", "Rekreasi", "Transportasi"];
+  var $ = function (id) { return document.getElementById(id); };
+  function el(tag, props, kids) {
+    var e = document.createElement(tag);
+    Object.keys(props || {}).forEach(function (k) { if (k === "text") e.textContent = props[k]; else e.setAttribute(k, props[k]); });
+    (kids || []).forEach(function (c) { e.appendChild(c); });
+    return e;
+  }
+  function get(u) { return fetch(u).then(function (r) { if (!r.ok) throw new Error(u + " HTTP " + r.status); return r.json(); }); }
+  function dl(name, text, type) {
+    var a = el("a", { href: URL.createObjectURL(new Blob([text], { type: type })), download: name, "class": "btn" , text: name});
+    a.style.margin = "3px"; return a;
+  }
+  function csvq(v) { return '"' + String(v).replace(/"/g, '""') + '"'; }
+
+  // ---- tab
+  function route() {
+    var h = (location.hash || "#peta").slice(1); if (!$(h)) h = "peta";
+    document.querySelectorAll(".v").forEach(function (s) { s.classList.toggle("on", s.id === h); });
+    document.querySelectorAll("nav a").forEach(function (a) { a.classList.toggle("on", a.getAttribute("href") === "#" + h); });
+    if (h === "peta" && window._map) setTimeout(function () { window._map.invalidateSize(); }, 50);
+  }
+  window.addEventListener("hashchange", route); route();
+
+  Promise.all([get("static/data/fasilitas.json"), get("static/data/batas.geojson"), get("static/data/profil.json"), get("static/data/metadata.json")])
+    .then(function (r) { init(r[0].data, r[1], r[2].data, r[3]); })
+    .catch(function (e) { $("res").textContent = "Gagal memuat data: " + e.message; });
+
+  function init(DATA, BATAS, PROF, META) {
+    var map = window._map = L.map("map", { preferCanvas: true }).setView([-7.2575, 112.7521], 12);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap contributors" }).addTo(map);
+    L.geoJSON(BATAS, { style: { color: "#205B47", weight: 1.2, fillColor: "#A3BC91", fillOpacity: 0.15 },
+      onEachFeature: function (f, l) { l.bindTooltip(f.properties.nama, { sticky: true }); } }).addTo(map);
+    var on = [1, 1, 1, 1, 1, 1], layer = L.layerGroup().addTo(map), ana = L.layerGroup().addTo(map);
+
+    function draw() {
+      layer.clearLayers(); var q = $("q").value.trim().toLowerCase(), n = 0;
+      DATA.forEach(function (d) {
+        if (!on[d[0]] || (q && (d[3] + " " + d[4]).toLowerCase().indexOf(q) < 0)) return;
+        n++;
+        var m = L.circleMarker([d[2], d[1]], { radius: 4, color: "#fff", weight: 1, fillColor: COL[d[0]], fillOpacity: 0.9 });
+        m.bindPopup(function () { return el("div", {}, [el("b", { text: d[3] || "(tanpa nama)" }), el("br"), el("span", { text: LBL[d[0]] + " · " + (d[4] || "-") })]); });
+        layer.addLayer(m);
+      });
+      $("cnt").textContent = n.toLocaleString("id-ID") + " fasilitas ditampilkan";
+    }
+    var cats = $("cats");
+    LBL.forEach(function (l, i) {
+      var cb = el("input", { type: "checkbox", checked: "checked", "aria-label": l });
+      cb.addEventListener("change", function () { on[i] = cb.checked ? 1 : 0; draw(); });
+      cats.appendChild(el("label", {}, [cb, el("span", { "class": "dot", style: "background:" + COL[i] }), el("span", { text: l })]));
+    });
+    var tm; $("q").addEventListener("input", function () { clearTimeout(tm); tm = setTimeout(draw, 250); });
+    draw();
+
+    // ---- analisis
+    var last = null;
+    function analisis(lon, lat) {
+      var res = $("res"); res.textContent = ""; ana.clearLayers();
+      var kec = C.kecamatanDari(lon, lat, BATAS);
+      if (!kec) { res.appendChild(el("div", { "class": "note", text: "Titik berada di luar area studi (Kota Surabaya). Pilih titik lain." })); last = null; return; }
+      var r = +$("rad").value, found = C.radius(DATA, lon, lat, r), s = C.skor(found), c = C.ringkas(found);
+      L.circle([lat, lon], { radius: r, color: "#205B47", weight: 2, fillOpacity: 0.06 }).addTo(ana);
+      L.circleMarker([lat, lon], { radius: 7, color: "#fff", weight: 2, fillColor: "#205B47", fillOpacity: 1 }).addTo(ana);
+      res.appendChild(el("div", { text: "Kecamatan " + kec, "class": "mut" }));
+      res.appendChild(el("div", { "class": "skor", text: s + " / 100" }));
+      res.appendChild(el("small", { "class": "mut", text: "Skor = 100 × kategori tersedia ÷ 6 dalam radius " + r + " m" }));
+      var mx = Math.max.apply(null, c.concat([1]));
+      LBL.forEach(function (l, i) {
+        res.appendChild(el("div", { text: l + ": " + c[i], style: "margin-top:4px" }));
+        res.appendChild(el("div", { "class": "bar" }, [el("i", { style: "width:" + (100 * c[i] / mx) + "%;background:" + COL[i] })]));
+      });
+      var nn = C.nearest(DATA, lon, lat, 5), t = el("table", {}, [el("tr", {}, ["Terdekat", "Kategori", "m"].map(function (h) { return el("th", { text: h }); }))]);
+      nn.forEach(function (f) { t.appendChild(el("tr", {}, [el("td", { text: f.nama || "(tanpa nama)" }), el("td", { text: LBL[f.k] }), el("td", { "class": "n", text: Math.round(f.jarak) })])); });
+      res.appendChild(t);
+      last = found;
+      var b = el("button", { type: "button", text: "Unduh hasil (CSV)", style: "margin-top:8px" });
+      b.addEventListener("click", function () {
+        var rows = ["nama,jenis,kategori,jarak_m"].concat(found.map(function (f) { return [csvq(f.nama), csvq(f.jenis), LBL[f.k], Math.round(f.jarak)].join(","); }));
+        var a = dl("hasil_radius.csv", rows.join("\n"), "text/csv"); document.body.appendChild(a); a.click(); a.remove();
+      });
+      res.appendChild(b);
+    }
+    var pt = null;
+    map.on("click", function (e) { pt = e.latlng; analisis(pt.lng, pt.lat); });
+    $("rad").addEventListener("change", function () { if (pt) analisis(pt.lng, pt.lat); });
+
+    // ---- profil
+    var sortK = -1, asc = false;
+    function tabel() {
+      var rows = PROF.map(function (p) { return { n: p.kecamatan, j: p.jumlah, t: p.jumlah.reduce(function (a, b) { return a + b; }, 0) }; });
+      var val = function (r) { return sortK < 0 ? r.n : sortK === 6 ? r.t : r.j[sortK]; };
+      rows.sort(function (a, b) { var x = val(a), y = val(b); return (x > y ? 1 : x < y ? -1 : 0) * (asc ? 1 : -1); });
+      var mx = Math.max.apply(null, rows.map(function (r) { return Math.max.apply(null, r.j); }));
+      var heads = ["Kecamatan"].concat(LBL, ["Total"]), tr = el("tr");
+      heads.forEach(function (h, i) {
+        var th = el("th", { text: h + (sortK === i - 1 ? (asc ? " ▲" : " ▼") : "") });
+        th.addEventListener("click", function () { var k = i - 1; asc = sortK === k ? !asc : k < 0; sortK = k; tabel(); }); tr.appendChild(th);
+      });
+      var t = el("table", {}, [tr]);
+      rows.forEach(function (r) {
+        var row = el("tr", {}, [el("td", { text: r.n })]);
+        r.j.forEach(function (v, i) { row.appendChild(el("td", { "class": "n", text: v, style: "background:rgba(32,91,71," + (0.75 * v / mx).toFixed(2) + ");color:" + (v / mx > 0.5 ? "#fff" : "inherit") })); });
+        row.appendChild(el("td", { "class": "n", text: r.t, style: "font-weight:700" })); t.appendChild(row);
+      });
+      $("tprof").textContent = ""; $("tprof").appendChild(t);
+    }
+    tabel();
+
+    // ---- katalog & unduhan
+    META.forEach(function (m) {
+      $("meta").appendChild(el("div", { "class": "box" }, [el("h3", { text: m.judul }), el("p", { text: m.abstrak }),
+        el("small", { "class": "mut", text: m.jumlah_fitur + " fitur · " + m.tipe_geometri + " · EPSG:" + m.crs_epsg + " · snapshot " + m.tanggal_ekstraksi + " · " + m.lisensi }),
+        el("p", {}, [el("small", { text: "Catatan: " + m.batasan })])]));
+    });
+    var D = $("dl");
+    C.KAT.forEach(function (k, i) {
+      var fc = { type: "FeatureCollection", features: DATA.filter(function (d) { return d[0] === i; }).map(function (d) {
+        return { type: "Feature", properties: { nama: d[3], jenis: d[4], kategori: k, sumber: "OpenStreetMap" }, geometry: { type: "Point", coordinates: [d[1], d[2]] } }; }) };
+      D.appendChild(dl(k + ".geojson", JSON.stringify(fc), "application/geo+json"));
+    });
+    D.appendChild(dl("batas_kecamatan.geojson", JSON.stringify(BATAS), "application/geo+json"));
+    D.appendChild(dl("profil_kecamatan.csv", ["kecamatan," + C.KAT.join(",")].concat(PROF.map(function (p) { return csvq(p.kecamatan) + "," + p.jumlah.join(","); })).join("\n"), "text/csv"));
+  }
+})();
+</script>
+</body>
+</html>
